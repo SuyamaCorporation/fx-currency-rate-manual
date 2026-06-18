@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>為替手動換算 JPY⇄USD/EUR/CNY</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>body { font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }</style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+<header class="border-b border-slate-700 px-6 py-4">
+  <h1 class="text-2xl font-bold text-sky-400">為替手動換算 JPY⇄USD/EUR/CNY</h1>
+  <p class="text-sm text-slate-400">為替レートを手動入力 (小数 4 桁) して JPY⇄外貨を双方向換算。30 日履歴折れ線・プリセット 5 件保存。</p>
+</header>
+
+<div class="mx-4 mt-3 px-4 py-2 bg-rose-950 border-2 border-rose-600 rounded text-rose-100 font-bold text-sm" role="alert">
+  ⚠ 本ツールは金融助言ではありません。実レートは銀行/取引所に必ず確認してください。自動取得なし・外部送信ゼロ。娯楽・概算用途のみ。
+</div>
+
+<main class="px-4 py-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+  <section class="bg-slate-800 p-4 rounded border border-slate-700">
+    <h2 class="text-base font-semibold mb-3 text-sky-300">レート手動入力</h2>
+    <div class="space-y-3">
+      <div>
+        <label for="ccy" class="block text-xs text-slate-400 mb-1">通貨</label>
+        <select id="ccy" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-sm" aria-label="通貨">
+          <option value="USD">USD (米ドル)</option>
+          <option value="EUR">EUR (ユーロ)</option>
+          <option value="CNY">CNY (人民元)</option>
+        </select>
+      </div>
+      <div>
+        <label for="rate" class="block text-xs text-slate-400 mb-1">1 外貨 = ? JPY (小数 4 桁)</label>
+        <input type="number" id="rate" value="150.0000" min="0" step="0.0001" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-sm font-mono" aria-label="レート">
+      </div>
+      <div class="pt-2 flex flex-wrap gap-2">
+        <button type="button" id="btn-log" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 rounded text-sm font-bold" aria-label="今日のレート記録">記録</button>
+        <button type="button" id="btn-save-preset" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 rounded text-sm" aria-label="プリセット保存">プリセット保存</button>
+      </div>
+    </div>
+    <div class="mt-4 bg-slate-900 p-3 rounded border border-slate-700">
+      <h3 class="text-sm font-semibold text-sky-300 mb-2">プリセット (最大 5)</h3>
+      <div id="presets" class="space-y-1"></div>
+    </div>
+  </section>
+
+  <section class="bg-slate-800 p-4 rounded border border-slate-700 lg:col-span-2">
+    <h2 class="text-base font-semibold mb-3 text-sky-300">換算</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+      <div class="bg-slate-900 p-3 rounded border border-slate-700">
+        <label for="amt-jpy" class="block text-xs text-slate-400 mb-1">JPY → 外貨</label>
+        <input type="number" id="amt-jpy" value="100000" min="0" step="100" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-sm font-mono" aria-label="JPY 金額">
+        <div class="mt-2 text-lg font-bold text-sky-300" id="out-fx">-</div>
+      </div>
+      <div class="bg-slate-900 p-3 rounded border border-slate-700">
+        <label for="amt-fx" class="block text-xs text-slate-400 mb-1">外貨 → JPY</label>
+        <input type="number" id="amt-fx" value="1000" min="0" step="1" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-sm font-mono" aria-label="外貨金額">
+        <div class="mt-2 text-lg font-bold text-sky-300" id="out-jpy">-</div>
+      </div>
+    </div>
+    <h3 class="text-sm font-semibold text-sky-300 mb-2">30 日折れ線 (現在の通貨)</h3>
+    <canvas id="chart" width="800" height="200" class="w-full bg-slate-900 rounded border border-slate-700"></canvas>
+    <div class="mt-2 text-xs text-slate-400">記録日数: <span id="chart-count" class="text-sky-300">0</span> / 30</div>
+  </section>
+</main>
+
+<section class="px-4 py-2">
+  <h2 class="text-base font-semibold mb-2 text-sky-300">履歴 (最大 30 件)</h2>
+  <div id="history" class="space-y-1 max-h-64 overflow-auto"></div>
+  <button type="button" id="btn-clear" class="mt-2 px-3 py-1 bg-rose-800 hover:bg-rose-700 rounded text-xs" aria-label="履歴クリア">履歴クリア</button>
+</section>
+
+<div id="toast" class="fixed bottom-4 right-4 bg-sky-700 px-4 py-2 rounded shadow-lg text-sm opacity-0 transition-opacity pointer-events-none">通知</div>
+
+<footer class="px-6 py-3 text-xs text-slate-500 border-t border-slate-700 mt-4">
+  静的 SPA・Tailwind CDN のみ・外部送信ゼロ・娯楽/概算用途
+</footer>
+
+<script>
+'use strict';
+const STORAGE_KEY = 'app715-history';
+const PRESET_KEY = 'app715-presets';
+const DRAFT_KEY = 'app715-draft';
+const MAX_HISTORY = 30;
+const MAX_PRESETS = 5;
+const el = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const t = el('toast'); t.textContent = msg; t.style.opacity = '1';
+  setTimeout(() => { t.style.opacity = '0'; }, 1500);
+}
+
+function loadHistory() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { return []; } }
+function saveHistory(arr) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(arr.slice(0, MAX_HISTORY))); } catch (e) {} }
+function loadPresets() { try { return JSON.parse(localStorage.getItem(PRESET_KEY) || '[]'); } catch (e) { return []; } }
+function savePresets(arr) { try { localStorage.setItem(PRESET_KEY, JSON.stringify(arr.slice(0, MAX_PRESETS))); } catch (e) {} }
+
+function calc() {
+  const rate = parseFloat(el('rate').value) || 0;
+  const ccy = el('ccy').value;
+  const jpy = parseFloat(el('amt-jpy').value) || 0;
+  const fx = parseFloat(el('amt-fx').value) || 0;
+  if (rate > 0) {
+    el('out-fx').textContent = (jpy / rate).toFixed(4) + ' ' + ccy;
+    el('out-jpy').textContent = (fx * rate).toFixed(0) + ' JPY';
+  } else {
+    el('out-fx').textContent = '-'; el('out-jpy').textContent = '-';
+  }
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ccy, rate, jpy, fx })); } catch (e) {}
+  drawChart();
+}
+
+function logRate() {
+  const rate = parseFloat(el('rate').value) || 0;
+  const ccy = el('ccy').value;
+  if (rate <= 0) { showToast('レートを入力'); return; }
+  const list = loadHistory();
+  const today = new Date().toISOString().slice(0, 10);
+  // 同日同通貨は上書き
+  const filtered = list.filter(h => !(h.date === today && h.ccy === ccy));
+  filtered.unshift({ date: today, ccy, rate, t: new Date().toLocaleString('ja-JP') });
+  saveHistory(filtered);
+  renderHistory(); drawChart();
+  showToast('記録');
+}
+
+function drawChart() {
+  const c = el('chart'); const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, W, H);
+  const ccy = el('ccy').value;
+  const list = loadHistory().filter(h => h.ccy === ccy).sort((a, b) => a.date.localeCompare(b.date));
+  el('chart-count').textContent = list.length;
+  if (list.length < 2) {
+    ctx.fillStyle = '#64748b'; ctx.font = '14px sans-serif';
+    ctx.fillText('2 日以上の記録が必要', W / 2 - 80, H / 2);
+    return;
+  }
+  const recent = list.slice(-30);
+  const rates = recent.map(h => h.rate);
+  const min = Math.min(...rates), max = Math.max(...rates);
+  const range = max - min || 1;
+  const padL = 60, padR = 20, padT = 20, padB = 28;
+  const gw = W - padL - padR, gh = H - padT - padB;
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1; ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (gh / 4) * i;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    const v = max - (range * i / 4);
+    ctx.fillText(v.toFixed(2), 4, y + 3);
+  }
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath();
+  recent.forEach((h, i) => {
+    const x = padL + (gw / (recent.length - 1)) * i;
+    const y = padT + gh - ((h.rate - min) / range) * gh;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.fillStyle = '#38bdf8';
+  recent.forEach((h, i) => {
+    const x = padL + (gw / (recent.length - 1)) * i;
+    const y = padT + gh - ((h.rate - min) / range) * gh;
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.fillStyle = '#cbd5e1';
+  const labelStep = Math.max(1, Math.ceil(recent.length / 6));
+  recent.forEach((h, i) => {
+    if (i % labelStep === 0 || i === recent.length - 1) {
+      const x = padL + (gw / (recent.length - 1)) * i;
+      ctx.fillText(h.date.slice(5), x - 15, H - 8);
+    }
+  });
+}
+
+function renderHistory() {
+  const list = loadHistory(); const wrap = el('history'); wrap.innerHTML = '';
+  if (list.length === 0) { wrap.innerHTML = '<p class="text-xs text-slate-500">履歴なし</p>'; return; }
+  list.forEach((h, i) => {
+    const div = document.createElement('div');
+    div.className = 'flex items-center gap-2 bg-slate-800 px-2 py-1 rounded text-xs border border-slate-700';
+    const span = document.createElement('span');
+    span.className = 'flex-1 text-slate-300 font-mono';
+    span.textContent = `${h.date} ${h.ccy}: ${h.rate.toFixed(4)} JPY`;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'px-2 py-0.5 bg-sky-700 hover:bg-sky-600 rounded';
+    b.textContent = '読込'; b.setAttribute('aria-label', '読込 ' + h.date);
+    b.addEventListener('click', () => {
+      el('ccy').value = h.ccy; el('rate').value = h.rate.toFixed(4); calc(); showToast('読込');
+    });
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'px-2 py-0.5 bg-rose-800 hover:bg-rose-700 rounded';
+    x.textContent = '×'; x.setAttribute('aria-label', '削除');
+    x.addEventListener('click', () => { const arr = loadHistory(); arr.splice(i, 1); saveHistory(arr); renderHistory(); drawChart(); });
+    div.append(span, b, x);
+    wrap.appendChild(div);
+  });
+}
+
+function renderPresets() {
+  const list = loadPresets(); const wrap = el('presets'); wrap.innerHTML = '';
+  if (list.length === 0) { wrap.innerHTML = '<p class="text-xs text-slate-500">プリセットなし</p>'; return; }
+  list.forEach((p, i) => {
+    const div = document.createElement('div');
+    div.className = 'flex items-center gap-2 text-xs';
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'flex-1 text-left px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded font-mono';
+    b.textContent = `${p.ccy} ${p.rate.toFixed(4)}`;
+    b.setAttribute('aria-label', 'プリセット ' + p.ccy);
+    b.addEventListener('click', () => { el('ccy').value = p.ccy; el('rate').value = p.rate.toFixed(4); calc(); });
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'px-2 py-0.5 bg-rose-800 hover:bg-rose-700 rounded';
+    x.textContent = '×'; x.setAttribute('aria-label', '削除');
+    x.addEventListener('click', () => { const arr = loadPresets(); arr.splice(i, 1); savePresets(arr); renderPresets(); });
+    div.append(b, x); wrap.appendChild(div);
+  });
+}
+
+el('btn-log').addEventListener('click', logRate);
+el('btn-save-preset').addEventListener('click', () => {
+  const rate = parseFloat(el('rate').value) || 0;
+  const ccy = el('ccy').value;
+  if (rate <= 0) { showToast('レートを入力'); return; }
+  const list = loadPresets();
+  list.unshift({ ccy, rate });
+  savePresets(list); renderPresets(); showToast('保存');
+});
+el('btn-clear').addEventListener('click', () => { if (confirm('履歴を削除？')) { saveHistory([]); renderHistory(); drawChart(); showToast('クリア'); } });
+['ccy', 'rate', 'amt-jpy', 'amt-fx'].forEach(id => el(id).addEventListener('input', calc));
+
+try {
+  const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+  if (d) { el('ccy').value = d.ccy; el('rate').value = d.rate; el('amt-jpy').value = d.jpy; el('amt-fx').value = d.fx; }
+} catch (e) {}
+renderPresets();
+renderHistory();
+calc();
+</script>
+</body>
+</html>
